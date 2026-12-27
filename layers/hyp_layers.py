@@ -135,15 +135,23 @@ class HypAgg(Module):
         x_tangent = self.manifold.logmap0(x, c=self.c)
         if self.use_att:
             if self.local_agg:
-                x_local_tangent = []
-                for i in range(x.size(0)):
-                    x_local_tangent.append(self.manifold.logmap(x[i], x, c=self.c))
-                x_local_tangent = torch.stack(x_local_tangent, dim=0)
-                adj_att = self.att(x_tangent, adj)
-                att_rep = adj_att.unsqueeze(-1) * x_local_tangent
-                support_t = torch.sum(adj_att.unsqueeze(-1) * x_local_tangent, dim=1)
-                output = self.manifold.proj(self.manifold.expmap(x, support_t, c=self.c), c=self.c)
-                return output
+                if adj.is_sparse:
+                    adj = adj.coalesce()
+                    row, col = adj.indices()
+                    weights = self.att(x_tangent, adj, edgewise=True)
+                    messages = self.manifold.logmap(x[row], x[col], c=self.c)
+                    support_t = torch.zeros_like(x).index_add(
+                        0, row, weights.unsqueeze(-1) * messages
+                    )
+                else:
+                    weights = self.att(x_tangent, adj)
+                    # Keep the center's batch dimension for Hyperboloid.
+                    support_t = torch.stack([
+                        (w.unsqueeze(-1) * self.manifold.logmap(x[i:i + 1], x, c=self.c)).sum(dim=0)
+                        for i, w in enumerate(weights)
+                    ])
+                # Each sum lives in the tangent space at its center node.
+                return self.manifold.proj(self.manifold.expmap(support_t, x, c=self.c), c=self.c)
             else:
                 adj_att = self.att(x_tangent, adj)
                 support_t = torch.matmul(adj_att, x_tangent)
