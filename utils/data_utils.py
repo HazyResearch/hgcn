@@ -103,9 +103,22 @@ def mask_edges(adj, val_prop, test_prop, seed):
 
 
 def split_data(labels, val_prop, test_prop, seed):
+    if not np.isin(labels, [0, 1]).all():
+        # Multiclass labels (e.g. Airport) need disjoint per-class pools.
+        rng = np.random.RandomState(seed)
+        idx_val, idx_test, idx_train = [], [], []
+        for label in np.unique(labels):
+            indices = np.flatnonzero(labels == label)
+            rng.shuffle(indices)
+            val_end = round(val_prop * len(indices))
+            test_end = val_end + round(test_prop * len(indices))
+            idx_val.extend(indices[:val_end].tolist())
+            idx_test.extend(indices[val_end:test_end].tolist())
+            idx_train.extend(indices[test_end:].tolist())
+        return idx_val, idx_test, idx_train
+
+    # Preserve the balanced validation and test sets for binary labels.
     np.random.seed(seed)
-    nb_nodes = labels.shape[0]
-    all_idx = np.arange(nb_nodes)
     pos_idx = labels.nonzero()[0]
     neg_idx = (1. - labels).nonzero()[0]
     np.random.shuffle(pos_idx)
@@ -242,9 +255,10 @@ def load_synthetic_data(dataset_str, use_feats, data_path):
 
 
 def load_data_airport(dataset_str, data_path, return_label=False):
-    graph = pkl.load(open(os.path.join(data_path, dataset_str + '.p'), 'rb'))
+    with open(os.path.join(data_path, dataset_str + '.p'), 'rb') as graph_file:
+        graph = pkl.load(graph_file)
     adj = nx.adjacency_matrix(graph)
-    features = np.array([graph.node[u]['feat'] for u in graph.nodes()])
+    features = np.array([graph.nodes[u]['feat'] for u in graph.nodes()])
     if return_label:
         label_idx = 4
         labels = features[:, label_idx]
